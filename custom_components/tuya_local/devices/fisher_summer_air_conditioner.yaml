@@ -177,13 +177,21 @@ entities:
     name: Soft wind
     category: config
     icon: "mdi:weather-windy"
+    hidden: unavailable
     dps:
       - id: 123
         type: hex
         name: switch
         mask: "8000"
+      - id: 110
+        type: bitfield
+        name: available
+        mapping:
+          - dps_val: 4194304
+            value: true
+          - value: false
   - entity: switch
-    name: Anti-mildew
+    name: Dry
     category: config
     icon: "mdi:water-off-outline"
     dps:
@@ -191,6 +199,23 @@ entities:
         type: hex
         name: switch
         mask: "0100"
+  - entity: switch
+    name: Anti-mildew
+    category: config
+    icon: "mdi:auto-fix"
+    hidden: unavailable
+    dps:
+      - id: 123
+        type: hex
+        name: switch
+        mask: "0002"
+      - id: 110
+        type: bitfield
+        name: available
+        mapping:
+          - dps_val: 128
+            value: true
+          - value: false
   - entity: switch
     name: Health
     category: config
@@ -277,7 +302,6 @@ entities:
     name: Sleep
     category: config
     icon: "mdi:weather-night"
-    hidden: unavailable
     dps:
       - id: 105
         name: option
@@ -293,13 +317,6 @@ entities:
           - dps_val: child
             value: Child
         optional: true
-      - id: 110
-        type: bitfield
-        name: available
-        mapping:
-          - dps_val: 4194394
-            value: true
-          - value: false
   - entity: select
     name: Vertical sweep
     category: config
@@ -579,6 +596,7 @@ entities:
     name: Hot cold wind
     category: config
     icon: "mdi:sun-snowflake"
+    hidden: unavailable
     dps:
       - id: 132
         name: option
