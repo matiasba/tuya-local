@@ -1,0 +1,246 @@
+name: Camera pet feeder
+# The local protocol on this firmware is unusually limited, confirmed by live
+# testing against a real unit:
+# - status() returns only a single dp per call, apparently at random, rather
+#   than the full state.  The "LOCAL DPS" log is therefore empty on discovery
+#   and entities can stay unknown for some minutes after startup, so every dp
+#   here is marked optional.
+# - updatedps (DP_QUERY_NEW) is not supported at all: sending it reboots the
+#   device (reproduced twice).  Do not add `force: true` to any dp below, as
+#   that would make tuya-local issue updatedps on every poll cycle.
+# - The cloud data model also lists dps 204 (realtime_data) and 205 (auto
+#   feed portions), neither of which appeared in local traffic at any point
+#   during testing, so they are left unmapped.
+products:
+  - id: pvq5aho6c0xsczab
+    model: TA-FD-BL6
+entities:
+  - entity: number
+    translation_key: manual_feed
+    # A slider would dispense food while being dragged past intermediate
+    # values, as setting this dp both stores the amount and immediately
+    # feeds it (confirmed with real food: 1 -> 1 portion, 3 -> 3 portions).
+    mode: box
+    dps:
+      - id: 201
+        type: integer
+        name: value
+        optional: true
+        persist: false
+        unit: portions
+        range:
+          min: 0
+          max: 10
+        mapping:
+          # -2000 and -2001 are the "feeding in progress" and "feed failed"
+          # error codes from the data model, not portion counts.
+          - dps_val: -2000
+            value: 0
+            hidden: true
+          - dps_val: -2001
+            value: 0
+            hidden: true
+          - dps_val: null
+            value: 0
+            hidden: true
+      - id: 203
+        type: integer
+        name: control
+        optional: true
+  # history_data packs four bytes: the top byte is the error code (1 out of
+  # food, 2 low food, 3 blocked), then feed type, portions actually
+  # dispensed, and a report id.  Only the error code is surfaced here, via a
+  # mask.  Note this dp was never seen in local traffic during testing - it
+  # is included on the strength of the data model, and is optional so it
+  # cannot affect matching.
+  - entity: binary_sensor
+    name: Feed problem
+    class: problem
+    category: diagnostic
+    dps:
+      - id: 206
+        type: integer
+        name: sensor
+        optional: true
+        persist: false
+        mask: "FF000000"
+        mapping:
+          - dps_val: 0
+            value: false
+          - dps_val: null
+            value: false
+          - value: true
+      - id: 206
+        type: integer
+        name: fault_code
+        optional: true
+        mask: "FF000000"
+  - entity: event
+    class: motion
+    dps:
+      - id: 115
+        type: base64
+        name: event
+        optional: true
+        mapping:
+          - dps_val: null
+            value: null
+          - value: detected
+      - id: 115
+        type: base64
+        name: snapshot
+        optional: true
+  - entity: switch
+    translation_key: flip_image
+    category: config
+    dps:
+      - id: 103
+        type: boolean
+        name: switch
+        optional: true
+  # Master switch for motion alerts.  The "do not disturb" schedule that
+  # further gates them is held in the cloud: adding or editing it in the app
+  # produced no local dp traffic at all, so it cannot be read or set here.
+  - entity: switch
+    translation_key: motion_detection
+    category: config
+    dps:
+      - id: 134
+        type: boolean
+        name: switch
+        optional: true
+  # Per the data model this restricts SD recording to motion events.  The app
+  # has no control for it and toggling it produced no visible change, which
+  # may be because the recording mode select below covers the same ground on
+  # this model.
+  - entity: switch
+    name: Motion recording
+    icon: "mdi:record-rec"
+    category: config
+    dps:
+      - id: 113
+        type: boolean
+        name: switch
+        optional: true
+  - entity: select
+    translation_key: motion_sensitivity
+    category: config
+    dps:
+      - id: 106
+        type: string
+        name: option
+        optional: true
+        mapping:
+          - dps_val: "0"
+            value: low
+          - dps_val: "1"
+            value: medium
+          - dps_val: "2"
+            value: high
+  - entity: select
+    translation_key: recording_mode
+    category: config
+    dps:
+      - id: 151
+        type: string
+        name: option
+        optional: true
+        mapping:
+          - dps_val: "1"
+            value: event
+          - dps_val: "2"
+            value: continuous
+  # food_weight in the data model: grams per portion, declared with a Tuya
+  # scale of 1 (one decimal place), matching the scale of 10 used by the
+  # sibling configs.  This model reports the declared minimum of 7 (0.7 g)
+  # and never changes it - its app has no portion size setting because the
+  # mechanism makes every portion identical.
+  - entity: sensor
+    name: Portion size
+    class: weight
+    category: diagnostic
+    dps:
+      - id: 202
+        type: integer
+        name: sensor
+        optional: true
+        unit: g
+        class: measurement
+        mapping:
+          - scale: 10
+  # Native feeding schedule, confirmed writable and readable locally (edits
+  # round-trip with the app).  Format: 15-hex-char records concatenated with
+  # no separator, one per scheduled feed.  The app allows up to 12 slots, so
+  # the length is a multiple of 15 up to 180 and grows and shrinks as slots
+  # are added and removed.
+  # Per record: weekday_bitmask(1B) hour(1B) minute(1B) portions(1B) then a
+  # constant "100000".  Hour, minute and portions are BCD, so byte 0x13 means
+  # decimal 13, not 19.  The weekday bitmask was confirmed one bit at a time
+  # against the app: bit0=Sat(01) bit1=Fri(02) bit2=Thu(04) bit3=Wed(08)
+  # bit4=Tue(10) bit5=Mon(20) bit6=Sun(40).  "7f" is every day and "00" is
+  # the app's non-repeating "once" option.
+  # For example "7f1300041000000" is daily at 13:00 for 4 portions.
+  - entity: text
+    translation_key: schedule
+    category: config
+    hidden: true
+    dps:
+      - id: 207
+        type: hex
+        name: value
+        optional: true
+  # 109, 110 and 117 only refresh when the app's SD card screen is opened,
+  # which appears to go over the cloud rather than a local dp write.  No
+  # local trigger was found: heartbeat, rewriting the current value, fresh
+  # connections and writes to the unused ids 204-206 all had no effect.
+  - entity: sensor
+    name: SD status
+    class: enum
+    category: diagnostic
+    dps:
+      - id: 110
+        type: integer
+        name: sensor
+        optional: true
+        mapping:
+          - dps_val: 1
+            value: normal
+          - dps_val: 2
+            value: fault
+          - dps_val: 3
+            value: full
+          - dps_val: 4
+            value: formatting
+          - dps_val: 5
+            value: missing
+  - entity: sensor
+    name: SD capacity
+    category: diagnostic
+    dps:
+      - id: 109
+        type: string
+        name: sensor
+        optional: true
+  - entity: button
+    name: Format SD card
+    category: config
+    icon: "mdi:micro-sd"
+    dps:
+      - id: 111
+        type: boolean
+        name: button
+        optional: true
+      - id: 117
+        type: integer
+        name: status
+        optional: true
+        # Error codes from the data model; positive values are progress.
+        mapping:
+          - dps_val: -2000
+            value: Formatting
+          - dps_val: -2001
+            value: Format error
+          - dps_val: -2002
+            value: No SD card
+          - dps_val: -2003
+            value: Card error
